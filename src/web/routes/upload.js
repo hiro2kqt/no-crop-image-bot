@@ -17,6 +17,9 @@ const TEMP_DIR = path.join(UPLOAD_DIR, 'temp');
   await fs.mkdir(TEMP_DIR, { recursive: true });
 })();
 
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png'];
+const VIDEO_EXTS = ['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.m2ts', '.ts', '.3gp', '.mxf'];
+
 // Multer config for chunk uploads
 const storage = multer.diskStorage({
   destination: async (req, file, cb) => {
@@ -71,14 +74,16 @@ router.post('/init', async (req, res) => {
 
     // Validate file type
     const ext = path.extname(filename).toLowerCase();
-    if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
+    const isImage = IMAGE_EXTS.includes(ext);
+    const isVideo = VIDEO_EXTS.includes(ext);
+    if (!isImage && !isVideo) {
       return res.status(400).json({
-        error: 'Only JPEG and PNG images are supported',
+        error: 'Only JPEG/PNG images or video files are supported',
       });
     }
 
-    // Security: Validate file size (max 500MB)
-    const maxFileSize = 500 * 1024 * 1024; // 500MB
+    // Security: Validate file size (images 500MB, videos 5GB)
+    const maxFileSize = (isVideo ? 5 * 1024 : 500) * 1024 * 1024;
     if (fileSize > maxFileSize) {
       return res.status(400).json({
         error: `File too large. Maximum size: ${maxFileSize / 1024 / 1024}MB`,
@@ -244,18 +249,22 @@ router.post('/complete', async (req, res) => {
     const outputPath = path.join(TEMP_DIR, `${uploadId}_${metadata.filename}`);
     const writeStream = require('fs').createWriteStream(outputPath);
 
-    for (const chunk of sortedChunks) {
-      const chunkPath = path.join(chunkDir, `chunk-${chunk.index}`);
-      const chunkBuffer = await fs.readFile(chunkPath);
-      writeStream.write(chunkBuffer);
-    }
-
-    writeStream.end();
-
-    await new Promise((resolve, reject) => {
+    const finished = new Promise((resolve, reject) => {
       writeStream.on('finish', resolve);
       writeStream.on('error', reject);
     });
+
+    for (const chunk of sortedChunks) {
+      const chunkPath = path.join(chunkDir, `chunk-${chunk.index}`);
+      const chunkBuffer = await fs.readFile(chunkPath);
+      // Respect backpressure so multi-GB files are not buffered in memory
+      if (!writeStream.write(chunkBuffer)) {
+        await new Promise((resolve) => writeStream.once('drain', resolve));
+      }
+    }
+
+    writeStream.end();
+    await finished;
 
     // Clean up chunks
     await fs.rm(chunkDir, { recursive: true, force: true });

@@ -14,6 +14,7 @@ const { log } = require('./src/logger');
 const uploadRoutes = require('./src/web/routes/upload');
 const processRoutes = require('./src/web/routes/process');
 const layoutRoutes = require('./src/web/routes/layout');
+const videoRoutes = require('./src/web/routes/video');
 
 const app = express();
 const port = PORT || 3000;
@@ -57,6 +58,7 @@ app.get('/health', (req, res) => {
 app.use('/api/upload', uploadRoutes);
 app.use('/api/process', processRoutes);
 app.use('/api/layout', layoutRoutes);
+app.use('/api/video', videoRoutes);
 
 // 404 handler
 app.use((req, res) => {
